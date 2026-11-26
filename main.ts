@@ -20,6 +20,44 @@ import { buildDossier } from './vendor/makefun-game.ts';
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
+// Pre-flight check, written for this entry: look inside the bundle before
+// handing it over, so a missing game file or an empty screenshots folder is
+// caught here with a plain message instead of failing quietly at the judge.
+import { readdirSync, statSync } from 'node:fs';
+
+function walkBundleFiles(dir: string, base: string): string[] {
+  const found: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    const rel = join(base, name);
+    if (statSync(full).isDirectory()) found.push(...walkBundleFiles(full, rel));
+    else found.push(rel);
+  }
+  return found;
+}
+
+function checkBundleReady(): void {
+  const gameDir = join(here, 'game');
+  const needed = ['index.html', join('src', 'main.js')];
+  for (const rel of needed) {
+    if (!existsSync(join(gameDir, rel))) {
+      throw new Error(`Ridgeline Courier bundle is incomplete: game/${rel} is missing.`);
+    }
+  }
+  const shotsDir = join(here, 'screenshots');
+  const shots = existsSync(shotsDir)
+    ? readdirSync(shotsDir).filter((n) => /\.(png|jpe?g)$/i.test(n))
+    : [];
+  if (shots.length === 0) {
+    throw new Error('Ridgeline Courier bundle is incomplete: screenshots/ holds no PNG or JPEG.');
+  }
+  const files = walkBundleFiles(gameDir, 'game');
+  const bytes = files.reduce((sum, rel) => sum + statSync(join(here, rel)).size, 0);
+  console.log(`pre-flight: ${files.length} game files, ${bytes} bytes, ${shots.length} screenshots`);
+}
+
+checkBundleReady();
+
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
@@ -39,3 +77,14 @@ writeFileSync(
     game_path_max_bytes: 1000,
   }),
 );
+
+// Packaging report: confirm the dossier the judge reads actually landed in
+// the output folder and say where the finished bundle lives, so a run ends
+// with proof instead of silence.
+const dossierPath = join(out, 'dossier.json');
+const dossierBytes = statSync(dossierPath).size;
+const packedGame = join(out, 'game', 'index.html');
+if (!existsSync(packedGame)) {
+  throw new Error('Packaging failed: game/index.html did not reach the output folder.');
+}
+console.log(`packed: ${out} (dossier.json ${dossierBytes} bytes, game/index.html present)`);
